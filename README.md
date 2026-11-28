@@ -1,93 +1,150 @@
 # PetBusJam Data & Level Generator 🚌🐾
 
-Official lightweight repository for **PetBusJam** (built in Godot 4). It serves two main purposes:
-1. **Static Content Server**: Delivers the `levels.json` file via GitHub Raw to update players' levels dynamically without submitting a new app build to Google Play.
-2. **Procedural Level Generator**: Python 3 automation tool to generate, validate, and scale puzzle levels.
+Repositório de conteúdo do **PetBusJam** (Godot 4). Serve para duas coisas:
+
+1. **Servidor de fases**: publica o `levels.json` via GitHub Raw, permitindo
+   atualizar/adicionar fases sem enviar uma build nova para a Google Play.
+2. **Gerador procedural**: script Python 3 que cria, valida e escala as fases.
+
+Todas as fases publicadas são **solucionáveis** segundo as regras reais do jogo,
+e a geração é **determinística**: a fase 37 é sempre a mesma, hoje e daqui a um
+ano, em qualquer máquina.
 
 ---
 
-## 📂 Repository Structure
+## 📂 Estrutura
 
-- `levels.json`: The production JSON containing all game levels.
-- `generator.py`: Python 3 script responsible for procedural generation and structural validation.
-- `.gitignore`: Standard ignore file for Python and IDE artifacts.
-- `README.md`: This documentation.
-
----
-
-## 🐻 Game Rules & Business Logic
-
-- **Animal Species (Colors)**:
-  - `brown` (Brown Bear)
-  - `white` (Polar Bear)
-  - `blue` (Blue Koala)
-  - `yellow` (Honey Bear)
-  - `pink` (Pink Panda)
-- **Bus Capacities**: `4` (Van), `6` (Standard Bus), `8` (Articulated Bus).
-- **Parking Directions**: `UP`, `DOWN`, `LEFT`, `RIGHT`.
-- **Special Mechanics**:
-  - `mystery_indices`: List of passenger queue indices that display a `?` icon and only reveal their color once they reach the front position.
-  - `locked_buses`: Buses that start locked (`"unlock_after": N`), requiring N other buses to leave the parking lot before unlocking.
-- **Dock Slots**: Default standard of `4` slots.
+| Arquivo | Papel |
+| --- | --- |
+| `levels.json` | Base oficial de fases (50 níveis de teste, ~20 KB). |
+| `generator.py` | Gera e valida as fases. Só usa a biblioteca padrão. |
+| `verify_levels.py` | Verificador independente: busca exaustiva por uma solução. |
+| `README.md` | Este arquivo. |
+| `INTEGRATION.md` | Como o jogo consome as fases. |
 
 ---
 
-## ⚙️ Python Generator Usage
+## 🎮 Regras do jogo (espelhadas pelo gerador)
 
-The generator has **zero external dependencies** (uses only Python standard library: `json`, `random`, `copy`, `sys`, `os`).
+| Constante | Valor |
+| --- | --- |
+| Pátio | 19 × 17 células |
+| Células por veículo | 2, 3, 4 e 5 (tamanhos 1 a 4) |
+| Capacidade | 4, 6, 8 e 12 ursinhos |
+| Vagas de dock | 4 abertas (7 caixas: 2 moedas + 4 abertas + 1 anúncio) |
+| Cores | `red`, `blue`, `yellow`, `green`, `purple`, `brown`, `pink`, `cyan`, `orange` |
+| Direções de saída | `UP`, `DOWN`, `LEFT`, `RIGHT` |
 
-### Generate Levels
-By default, running the script generates 100 levels:
+Um veículo só pode entrar na doca quando a faixa à frente dele está livre. Ao
+entrar, ele **libera as células do pátio** e fica preso à vaga até embarcar
+todos os ursinhos. A fila é consumida da frente, um ursinho por vez.
+
+### Como a solvabilidade é garantida
+
+1. O layout é montado **de trás para frente**: cada veículo só é posicionado se
+   a saída dele já estiver livre dos veículos posicionados antes. A ordem
+   inversa de posicionamento é, portanto, uma ordem de saída válida.
+2. A fila é montada **simulando a doca**: só entra veículo com saída livre, cada
+   vaga recebe uma cor diferente das que já estão lá, e os ursinhos saem em
+   rodízio (1 a 3 por veículo por rodada).
+
+Como todo veículo da doca está livre e a fila só pede cores que estão na doca,
+a frente da fila sempre tem quem a receba.
+
+---
+
+## 📄 Formato do `levels.json` (versão 2)
+
+```json
+{
+  "version": 2,
+  "grid": [19, 17],
+  "dock_slots": 4,
+  "colors": ["red", "blue", "yellow", "green", "purple", "brown", "pink", "cyan", "orange"],
+  "dirs": ["UP", "DOWN", "LEFT", "RIGHT"],
+  "total_levels": 50,
+  "levels": [
+    {
+      "id": 1,
+      "difficulty": "easy",
+      "queue": "41615372426251714161",
+      "mystery": [],
+      "vehicles": [[4, 1, 1, 1, 2], [6, 1, 5, 9, 2]]
+    }
+  ]
+}
+```
+
+- `queue`: fila em **run-length**, 2 caracteres por bloco: o primeiro é a cor
+  (índice em `colors`, base 36) e o segundo a quantidade (base 36). Blocos
+  maiores que 35 são partidos em pedaços da mesma cor. `"4161"` = 4 ursinhos da
+  cor 1, depois 6 ursinhos da cor 4.
+- `vehicles`: cada item é `[cor, tamanho, x, y, direção]`, com índices em
+  `colors`/`dirs`. `x, y` é a âncora: a célula mais à esquerda (veículos
+  horizontais) ou mais acima (verticais). O veículo ocupa `tamanho` células a
+  partir dela, na direção `LEFT/RIGHT` (horizontal) ou `UP/DOWN` (vertical).
+- `mystery`: índices da fila que aparecem como `?` até chegar na frente. Só o
+  primeiro ursinho de cada bloco importa — no meio do bloco a cor já é conhecida.
+- `difficulty`: rótulo derivado do total de ursinhos (`easy` ≤ 50,
+  `medium` ≤ 100, `hard` ≤ 160, `expert` > 160).
+
+---
+
+## ⚙️ Uso
+
+Gerar (padrão: 50 fases em `levels.json`):
+
 ```bash
-python generator.py 100
+python generator.py
+python generator.py 200
+python generator.py 200 --out teste.json
 ```
-You can specify any target level count:
+
+Validar um arquivo existente (estrutura + jogabilidade):
+
 ```bash
-python generator.py 250
+python generator.py --verify
+python verify_levels.py levels.json
 ```
+
+`verify_levels.py` é independente do gerador: decodifica o JSON por conta própria
+e procura qualquer sequência vencedora por busca exaustiva com memoização.
+
+### Determinismo
+
+A semente de cada fase vem de `blake2b("petbusjam/level/<id>")`, então:
+
+- rodar duas vezes gera arquivos idênticos;
+- `python generator.py 200` mantém as fases 1–50 exatamente como estavam e só
+  acrescenta as novas.
+
+### Curva de dificuldade
+
+A fase 1 começa com **22 ursinhos** e cada fase acrescenta **4**. As cores são
+liberadas a cada 7 fases, de 2 até 9.
+
+| Fase | Ursinhos | Veículos | Cores | Perfil |
+| --- | --- | --- | --- | --- |
+| 1 | 22 | ~4 | 2 | tutorial |
+| 10 | 58 | ~7 | 3 | médio |
+| 20 | 98 | ~16 | 4 | médio |
+| 35 | 158 | ~19 | 6 | difícil |
+| 50 | 218 | ~27 | 9 | especialista |
+
+Para mudar a curva, ajuste `START_BEARS`, `BEARS_PER_LEVEL`, `START_COLORS` e
+`COLORS_EVERY` no topo do `generator.py`.
 
 ---
 
-## 🎮 Godot 4 Integration (Client Side)
+## 🚀 Publicação
 
-To load levels dynamically in your Godot 4 game via GitHub Raw:
-
-```gdscript
-extends Node
-
-const LEVELS_URL = "https://raw.githubusercontent.com/rodrigodeag/petbusjam-data/main/levels.json"
-
-@onready var http_request: HTTPRequest = $HTTPRequest
-
-func _ready() -> void:
-    http_request.request_completed.connect(_on_request_completed)
-    http_request.request(LEVELS_URL)
-
-func _on_request_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
-    if response_code == 200:
-        var json = JSON.new()
-        var error = json.parse(body.get_string_from_utf8())
-        if error == OK:
-            var level_data = json.get_data()
-            print("Loaded %d levels successfully!" % level_data.get("total_levels", 0))
-            # Process levels here
-        else:
-            print("JSON Parse Error: ", json.get_error_message())
-    else:
-        print("Failed to download levels. HTTP Code: ", response_code)
+```bash
+python generator.py
+python generator.py --verify
+git add levels.json
+git commit -m "feat: regenerate levels"
+git push origin main
 ```
 
----
-
-## 🚀 Git & Deployment Workflow
-
-Whenever you generate new levels or update the generator rules:
-1. Run `python generator.py 150` (or your desired amount).
-2. Commit and push the changes:
-   ```bash
-   git add .
-   git commit -m "feat: update levels.json with new generated stages"
-   git push origin main
-   ```
-3. Your Godot game will instantly have access to the updated levels via the raw URL!
-
+O jogo busca o arquivo no GitHub Raw e guarda um cache local. Veja
+[INTEGRATION.md](INTEGRATION.md).
