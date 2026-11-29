@@ -31,13 +31,15 @@ petbusjam-data (GitHub)                    PetBusJam (Godot 4)
 ```bash
 python generator.py           # gera e valida (50 fases)
 python generator.py --verify  # confere o arquivo
-git add levels.json
+git add levels.json levels.lock.json
 git commit -m "feat: regenerate levels"
 git push origin main
 ```
 
-A geração é determinística: acrescentar fases (`python generator.py 6000`) não
-altera as fases já publicadas.
+A geração é determinística: acrescentar fases (`python generator.py 200`) não
+altera as fases já publicadas. O `levels.lock.json` registra a curva e o hash
+das fases; se uma mudança fosse alterar fases já publicadas, o gerador recusa e
+só aceita com `--force`. Commite o lock junto com o `levels.json`.
 
 ---
 

@@ -48,6 +48,20 @@ START_COLORS = 2
 COLORS_EVERY = 7
 MAX_COLORS = len(COLORS)
 
+# Aglomeração dos veículos (0 = espalhado, 1 = empilhado).
+DENSITY_BASE = 0.3
+DENSITY_GAIN = 0.5
+DENSITY_RAMP = 49.0
+
+# Ursinhos que cada veículo na doca recebe por rodada.
+QUEUE_BURST = 3
+
+# Ursinhos misteriosos (aparecem como "?").
+MYSTERY_FROM_LEVEL = 60
+MYSTERY_EVERY = 500
+
+LOCK_NAME = "levels.lock.json"
+
 
 # --------------------------------------------------------------- utilidades ---
 
@@ -141,7 +155,7 @@ def level_profile(level_id: int) -> tuple[int, int, float]:
     colors = min(MAX_COLORS, START_COLORS + t // COLORS_EVERY)
     # Fases iniciais espalham os veículos (pátio arejado); as finais aglomeram
     # para criar correntes de bloqueio mais longas.
-    density = 0.3 + 0.5 * min(1.0, t / 49.0)
+    density = DENSITY_BASE + DENSITY_GAIN * min(1.0, t / DENSITY_RAMP)
     return bears, colors, density
 
 
@@ -291,7 +305,7 @@ def _build_layout(rng: random.Random, sizes: list, density: float) -> list:
     return best
 
 
-def _build_queue(rng: random.Random, departure: list, color_count: int, burst: int = 3) -> tuple:
+def _build_queue(rng: random.Random, departure: list, color_count: int, burst: int = QUEUE_BURST) -> tuple:
     """Simula a doca do jogo para montar uma fila sempre jogável.
 
     Regras modeladas (MainSceneBuilder.gd):
@@ -389,9 +403,9 @@ def _mystery_indices(rng: random.Random, queue: list, count: int) -> list[int]:
 
 
 def _mystery_count(level_id: int, blocks: int) -> int:
-    if level_id < 60:
+    if level_id < MYSTERY_FROM_LEVEL:
         return 0
-    return min(blocks - 1, level_id // 500)
+    return min(blocks - 1, level_id // MYSTERY_EVERY)
 
 
 # --------------------------------------------------------------------- solver ---
@@ -661,6 +675,115 @@ def write_document(document: dict, output: Path, pretty: bool) -> None:
     output.write_text(text + "\n", encoding="utf-8")
 
 
+# --------------------------------------------------------------------- trava ---
+# As fases publicadas são um contrato com quem já está jogando: a fase 30 não
+# pode mudar depois de publicada. O lock registra tudo o que influencia o
+# resultado (regras do jogo e curva de dificuldade) e o gerador recusa rodar
+# quando algo mudou — a menos que se peça --force explicitamente.
+
+def curve_signature() -> dict:
+    """Tudo o que muda o conteúdo das fases."""
+    return {
+        "format_version": FORMAT_VERSION,
+        "grid": [GRID_COLS, GRID_ROWS],
+        "dock_slots": DOCK_SLOTS,
+        "colors": list(COLORS),
+        "dirs": list(DIRS),
+        "vehicle_cells": {str(k): v for k, v in sorted(VEHICLE_CELLS.items())},
+        "vehicle_capacity": {str(k): v for k, v in sorted(VEHICLE_CAPACITY.items())},
+        "start_bears": START_BEARS,
+        "bears_per_level": BEARS_PER_LEVEL,
+        "start_colors": START_COLORS,
+        "colors_every": COLORS_EVERY,
+        "density_base": DENSITY_BASE,
+        "density_gain": DENSITY_GAIN,
+        "density_ramp": DENSITY_RAMP,
+        "queue_burst": QUEUE_BURST,
+        "mystery_from_level": MYSTERY_FROM_LEVEL,
+        "mystery_every": MYSTERY_EVERY,
+    }
+
+
+def lock_path(output: Path) -> Path:
+    return output.with_name(output.stem + ".lock.json")
+
+
+def _diff_signature(old: dict, new: dict) -> list[str]:
+    changes = []
+    for key in sorted(set(old) | set(new)):
+        if old.get(key) != new.get(key):
+            changes.append(f"{key}: {old.get(key)!r} -> {new.get(key)!r}")
+    return changes
+
+
+def _check_guards(output: Path, document: dict, force: bool) -> None:
+    """Recusa a sobrescrita quando ela invalidaria fases já publicadas."""
+    new_levels = document["levels"]
+    new_total = len(new_levels)
+    problems: list[str] = []
+
+    if output.exists():
+        try:
+            existing = json.loads(output.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            problems.append(f"não consegui ler {output} ({exc}); use --force para sobrescrever")
+            existing = None
+
+        if existing is not None:
+            old_levels = existing.get("levels", [])
+            old_total = len(old_levels)
+
+            if new_total < old_total:
+                problems.append(
+                    f"o arquivo atual tem {old_total} fases e este comando geraria {new_total}; "
+                    f"as fases {new_total + 1}-{old_total} seriam apagadas"
+                )
+
+            changed = [
+                old.get("id", i + 1)
+                for i, (old, new) in enumerate(zip(old_levels, new_levels))
+                if old != new
+            ]
+            if changed:
+                preview = ", ".join(str(i) for i in changed[:8])
+                more = f" (+{len(changed) - 8})" if len(changed) > 8 else ""
+                problems.append(
+                    f"{len(changed)} fase(s) já publicada(s) mudariam de conteúdo: {preview}{more}"
+                )
+
+    lock = lock_path(output)
+    signature = curve_signature()
+    if lock.exists():
+        try:
+            recorded = json.loads(lock.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            recorded = None
+        if recorded is not None:
+            changes = _diff_signature(recorded.get("curve", {}), signature)
+            if changes:
+                problems.append("a curva de dificuldade mudou desde a última geração:\n    " + "\n    ".join(changes))
+
+    if problems and not force:
+        raise SystemExit(
+            "Geração bloqueada para não invalidar fases já publicadas:\n\n  - "
+            + "\n  - ".join(problems)
+            + "\n\nSe a mudança é intencional (ex.: ainda não há jogadores com essas fases), "
+            "rode de novo com --force.\n"
+        )
+
+
+def write_lock(output: Path, document: dict) -> None:
+    lock = lock_path(output)
+    payload = {
+        "curve": curve_signature(),
+        "total_levels": len(document["levels"]),
+        "levels_sha256": hashlib.sha256(
+            json.dumps(document["levels"], separators=(",", ":"), sort_keys=True).encode()
+        ).hexdigest(),
+    }
+    lock.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 # ----------------------------------------------------------------------- CLI ---
 
 def _verify(path: Path) -> int:
@@ -688,6 +811,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", type=Path, default=Path(DEFAULT_OUTPUT), help=f"arquivo de saída (padrão {DEFAULT_OUTPUT})")
     parser.add_argument("--pretty", action="store_true", help="grava indentado (arquivo maior, só para inspeção)")
     parser.add_argument("--verify", action="store_true", help="só valida o arquivo existente")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="sobrescreve mesmo que isso mude ou apague fases já publicadas",
+    )
     args = parser.parse_args(argv)
 
     if args.verify:
@@ -697,7 +825,9 @@ def main(argv: list[str]) -> int:
         parser.error("a quantidade de fases deve ser pelo menos 1")
 
     document = build_document(args.total)
+    _check_guards(args.out, document, args.force)
     write_document(document, args.out, args.pretty)
+    write_lock(args.out, document)
     size_mb = args.out.stat().st_size / (1024 * 1024)
     print(f"{args.total} fases geradas e validadas em {args.out} ({size_mb:.2f} MB)")
     return 0

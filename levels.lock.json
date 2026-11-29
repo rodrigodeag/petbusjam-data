@@ -1,0 +1,51 @@
+{
+  "curve": {
+    "format_version": 2,
+    "grid": [
+      19,
+      17
+    ],
+    "dock_slots": 4,
+    "colors": [
+      "red",
+      "blue",
+      "yellow",
+      "green",
+      "purple",
+      "brown",
+      "pink",
+      "cyan",
+      "orange"
+    ],
+    "dirs": [
+      "UP",
+      "DOWN",
+      "LEFT",
+      "RIGHT"
+    ],
+    "vehicle_cells": {
+      "1": 2,
+      "2": 3,
+      "3": 4,
+      "4": 5
+    },
+    "vehicle_capacity": {
+      "1": 4,
+      "2": 6,
+      "3": 8,
+      "4": 12
+    },
+    "start_bears": 22,
+    "bears_per_level": 4,
+    "start_colors": 2,
+    "colors_every": 7,
+    "density_base": 0.3,
+    "density_gain": 0.5,
+    "density_ramp": 49.0,
+    "queue_burst": 3,
+    "mystery_from_level": 60,
+    "mystery_every": 500
+  },
+  "total_levels": 50,
+  "levels_sha256": "8c55f894cfcaed75f29ee1c86a1f376b997ff4926c046b7eee965a5c93baf2bf"
+}

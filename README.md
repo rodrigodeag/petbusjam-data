@@ -17,6 +17,7 @@ ano, em qualquer máquina.
 | Arquivo | Papel |
 | --- | --- |
 | `levels.json` | Base oficial de fases (50 níveis de teste, ~20 KB). |
+| `levels.lock.json` | Trava: registra a curva e o hash das fases publicadas. |
 | `generator.py` | Gera e valida as fases. Só usa a biblioteca padrão. |
 | `verify_levels.py` | Verificador independente: busca exaustiva por uma solução. |
 | `README.md` | Este arquivo. |
@@ -118,6 +119,37 @@ A semente de cada fase vem de `blake2b("petbusjam/level/<id>")`, então:
 - `python generator.py 200` mantém as fases 1–50 exatamente como estavam e só
   acrescenta as novas.
 
+### Trava contra invalidar fases publicadas
+
+`levels.lock.json` guarda a assinatura da curva (regras do jogo + constantes de
+dificuldade) e o hash das fases geradas. Antes de gravar, o gerador recusa a
+operação quando ela mudaria o que já foi publicado:
+
+| Situação | Resultado |
+| --- | --- |
+| Gerar o mesmo total | ✅ grava (conteúdo idêntico) |
+| Gerar mais fases | ✅ preserva as existentes |
+| Gerar menos fases | ❌ bloqueia (apagaria o fim do arquivo) |
+| Mudar qualquer constante da curva | ❌ bloqueia e mostra o que mudou |
+| Mudar a lógica de geração | ❌ bloqueia e lista as fases afetadas |
+
+Exemplo de bloqueio:
+
+```
+Geração bloqueada para não invalidar fases já publicadas:
+
+  - 151 fase(s) já publicada(s) mudariam de conteúdo: 1, 2, 3, 4, 5, 6, 7, 8 (+143)
+  - a curva de dificuldade mudou desde a última geração:
+    start_bears: 22 -> 24
+
+Se a mudança é intencional (ex.: ainda não há jogadores com essas fases),
+rode de novo com --force.
+```
+
+Use `--force` só quando for intencional (antes de publicar, ou num reset
+combinado). Depois de publicar, trate a curva como congelada: para deixar o jogo
+mais difícil, acrescente fases no fim em vez de mexer no começo.
+
 ### Curva de dificuldade
 
 A fase 1 começa com **22 ursinhos** e cada fase acrescenta **4**. As cores são
@@ -141,10 +173,13 @@ Para mudar a curva, ajuste `START_BEARS`, `BEARS_PER_LEVEL`, `START_COLORS` e
 ```bash
 python generator.py
 python generator.py --verify
-git add levels.json
+git add levels.json levels.lock.json
 git commit -m "feat: regenerate levels"
 git push origin main
 ```
 
 O jogo busca o arquivo no GitHub Raw e guarda um cache local. Veja
 [INTEGRATION.md](INTEGRATION.md).
+
+> Commite o `levels.lock.json` junto com o `levels.json`: é ele que impede uma
+> regeneração acidental de mudar fases que já estão na mão dos jogadores.
